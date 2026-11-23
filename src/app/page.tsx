@@ -1,11 +1,16 @@
-﻿import Link from "next/link";
+﻿
+"use client";
 
-const stats = [
-  { label: "Atendimentos hoje", value: "0", icon: "💬" },
-  { label: "Clientes cadastrados", value: "0", icon: "👥" },
-  { label: "Orçamentos pendentes", value: "0", icon: "📋" },
-  { label: "Serviços em andamento", value: "0", icon: "🔧" },
-];
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { supabase } from "@/lib/supabase";
+
+type Stat = {
+  label: string;
+  value: string;
+  icon: string;
+  detail: string;
+};
 
 const menu = [
   ["⌂", "Visão geral", "/"],
@@ -17,6 +22,134 @@ const menu = [
 ];
 
 export default function Home() {
+  const [stats, setStats] = useState<Stat[]>([
+    {
+      label: "Atendimentos hoje",
+      value: "...",
+      icon: "💬",
+      detail: "Consultando dados...",
+    },
+    {
+      label: "Clientes cadastrados",
+      value: "...",
+      icon: "👥",
+      detail: "Consultando dados...",
+    },
+    {
+      label: "Orçamentos pendentes",
+      value: "—",
+      icon: "📋",
+      detail: "Módulo em desenvolvimento",
+    },
+    {
+      label: "Serviços em andamento",
+      value: "—",
+      icon: "🔧",
+      detail: "Módulo em desenvolvimento",
+    },
+  ]);
+
+  useEffect(() => {
+    let ativo = true;
+
+    async function carregarIndicadores() {
+      const {
+        data: { user },
+        error: erroUsuario,
+      } = await supabase.auth.getUser();
+
+      if (erroUsuario || !user) {
+        console.error("Erro ao identificar usuário:", erroUsuario);
+        return;
+      }
+
+      const { data: membro, error: erroMembro } = await supabase
+        .from("company_members")
+        .select("company_id")
+        .eq("user_id", user.id)
+        .single();
+
+      if (erroMembro || !membro) {
+        console.error("Erro ao localizar empresa:", erroMembro);
+        return;
+      }
+
+      const agora = new Date();
+
+      const inicioHoje = new Date(
+        agora.getFullYear(),
+        agora.getMonth(),
+        agora.getDate()
+      );
+
+      const inicioAmanha = new Date(
+        agora.getFullYear(),
+        agora.getMonth(),
+        agora.getDate() + 1
+      );
+
+      const [clientes, atendimentos] = await Promise.all([
+        supabase
+          .from("customers")
+          .select("*", { count: "exact", head: true })
+          .eq("company_id", membro.company_id),
+
+        supabase
+          .from("appointments")
+          .select("*", { count: "exact", head: true })
+          .eq("company_id", membro.company_id)
+          .gte("start_at", inicioHoje.toISOString())
+          .lt("start_at", inicioAmanha.toISOString()),
+      ]);
+
+      if (clientes.error) {
+        console.error("Erro ao consultar clientes:", clientes.error);
+      }
+
+      if (atendimentos.error) {
+        console.error(
+          "Erro ao consultar atendimentos:",
+          atendimentos.error
+        );
+      }
+
+      if (!ativo) return;
+
+      setStats([
+        {
+          label: "Atendimentos hoje",
+          value: String(atendimentos.count ?? 0),
+          icon: "💬",
+          detail: "Agendamentos para hoje",
+        },
+        {
+          label: "Clientes cadastrados",
+          value: String(clientes.count ?? 0),
+          icon: "👥",
+          detail: "Clientes registrados",
+        },
+        {
+          label: "Orçamentos pendentes",
+          value: "—",
+          icon: "📋",
+          detail: "Módulo em desenvolvimento",
+        },
+        {
+          label: "Serviços em andamento",
+          value: "—",
+          icon: "🔧",
+          detail: "Módulo em desenvolvimento",
+        },
+      ]);
+    }
+
+    carregarIndicadores();
+
+    return () => {
+      ativo = false;
+    };
+  }, []);
+
   return (
     <main className="min-h-screen bg-[#f5f7fb] text-slate-800 md:flex">
       <aside className="w-full bg-[#101c35] p-6 text-white md:min-h-screen md:w-64 md:shrink-0">
@@ -68,11 +201,14 @@ export default function Home() {
       <section className="min-w-0 flex-1 p-5 md:p-9">
         <header className="mb-9 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="text-sm text-slate-500">Painel administrativo</p>
+            <p className="text-sm text-slate-500">
+              Painel administrativo
+            </p>
             <h2 className="mt-1 text-2xl font-bold text-slate-900">
               Visão geral
             </h2>
           </div>
+
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
             <span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-500" />
             Ambiente de desenvolvimento
@@ -80,7 +216,9 @@ export default function Home() {
         </header>
 
         <div className="mb-8 rounded-2xl bg-[#142442] p-7 text-white shadow-sm">
-          <p className="text-sm text-emerald-300">Bem-vindo ao Agendix</p>
+          <p className="text-sm text-emerald-300">
+            Bem-vindo ao Agendix
+          </p>
           <h3 className="mt-2 text-2xl font-bold">
             Sua empresa, mais organizada.
           </h3>
@@ -100,11 +238,13 @@ export default function Home() {
                 <p className="text-sm text-slate-500">{stat.label}</p>
                 <span className="text-xl">{stat.icon}</span>
               </div>
+
               <p className="mt-5 text-3xl font-bold text-slate-900">
                 {stat.value}
               </p>
+
               <p className="mt-2 text-xs text-slate-400">
-                Aguardando dados da empresa
+                {stat.detail}
               </p>
             </div>
           ))}
@@ -112,7 +252,10 @@ export default function Home() {
 
         <div className="mt-8 grid gap-5 lg:grid-cols-2">
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="font-bold text-slate-900">Atividade recente</h3>
+            <h3 className="font-bold text-slate-900">
+              Atividade recente
+            </h3>
+
             <div className="py-12 text-center">
               <p className="text-3xl">📭</p>
               <p className="mt-3 font-medium text-slate-700">
@@ -125,7 +268,10 @@ export default function Home() {
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h3 className="font-bold text-slate-900">Próximas etapas</h3>
+            <h3 className="font-bold text-slate-900">
+              Próximas etapas
+            </h3>
+
             <div className="mt-5 space-y-5">
               {[
                 "Configurar cadastro de clientes",
