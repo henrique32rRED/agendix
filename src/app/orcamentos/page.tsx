@@ -59,6 +59,15 @@ function moeda(valor: number) {
   });
 }
 
+function escaparHTML(valor: string) {
+  return valor
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
 export default function OrcamentosPage() {
   const [companyId, setCompanyId] = useState("");
   const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -423,6 +432,133 @@ export default function OrcamentosPage() {
     return clientes.find((cliente) => cliente.id === id)?.name ?? "Cliente";
   }
 
+  async function gerarPdf(orcamento: Orcamento) {
+    // Abre a janela imediatamente para evitar bloqueio do navegador.
+    const janela = window.open("", "_blank");
+
+    if (!janela) {
+      alert("O navegador bloqueou a janela do PDF. Permita pop-ups para este site e tente novamente.");
+      return;
+    }
+
+    janela.document.write(`
+      <!DOCTYPE html>
+      <html lang="pt-BR">
+        <head>
+          <meta charset="UTF-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+          <title>Orçamento | Agendix</title>
+          <style>
+            * { box-sizing: border-box; }
+            body { margin: 0; padding: 32px; color: #1e293b; font-family: Arial, Helvetica, sans-serif; background: #f1f5f9; }
+            .document { max-width: 850px; margin: 0 auto; padding: 42px; background: #fff; border-radius: 12px; }
+            .top { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; padding-bottom: 24px; border-bottom: 3px solid #10b981; }
+            .brand { color: #101c35; font-size: 30px; font-weight: 800; letter-spacing: -1px; }
+            .brand span { color: #10b981; }
+            .muted { color: #64748b; font-size: 12px; }
+            h1 { margin: 30px 0 8px; color: #101c35; font-size: 25px; }
+            h2 { margin: 26px 0 12px; color: #101c35; font-size: 14px; text-transform: uppercase; letter-spacing: .06em; }
+            .meta { text-align: right; font-size: 12px; line-height: 1.8; }
+            .client { margin-top: 24px; padding: 16px; border: 1px solid #e2e8f0; border-radius: 8px; }
+            .client strong { display: block; margin-bottom: 5px; color: #101c35; }
+            .description { line-height: 1.6; white-space: pre-wrap; }
+            table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+            th { padding: 12px 10px; color: #475569; background: #f8fafc; text-align: left; }
+            td { padding: 13px 10px; border-bottom: 1px solid #e2e8f0; }
+            .right { text-align: right; }
+            .total { display: flex; justify-content: flex-end; margin-top: 18px; }
+            .total div { min-width: 230px; padding: 16px; color: #fff; background: #101c35; border-radius: 8px; }
+            .total span { display: block; color: #cbd5e1; font-size: 12px; }
+            .total strong { display: block; margin-top: 5px; color: #6ee7b7; font-size: 23px; }
+            .notes { padding: 14px; background: #f8fafc; border-radius: 8px; line-height: 1.6; white-space: pre-wrap; }
+            .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 75px; text-align: center; font-size: 12px; }
+            .line { padding-top: 9px; border-top: 1px solid #94a3b8; }
+            .actions { max-width: 850px; margin: 18px auto; text-align: center; }
+            button { padding: 12px 22px; color: white; background: #059669; border: 0; border-radius: 8px; font-size: 14px; font-weight: 700; cursor: pointer; }
+            @media print { body { padding: 0; background: white; } .document { max-width: none; padding: 12mm; border-radius: 0; } .actions { display: none; } }
+            @media (max-width: 600px) { body { padding: 10px; } .document { padding: 22px; } .top { flex-direction: column; } .meta { text-align: left; } .signatures { gap: 18px; } }
+          </style>
+        </head>
+        <body>
+          <div class="actions"><button onclick="window.print()">Imprimir / Salvar como PDF</button></div>
+          <main class="document" id="documento"><p>Carregando orçamento...</p></main>
+        </body>
+      </html>
+    `);
+    janela.document.close();
+
+    const { data: itensBanco, error } = await supabase
+      .from("quote_items")
+      .select("description, quantity, unit_price")
+      .eq("quote_id", orcamento.id)
+      .order("created_at");
+
+    if (error) {
+      console.error("Erro ao carregar itens para o PDF:", error);
+      janela.close();
+      alert("Não foi possível carregar os itens deste orçamento.");
+      return;
+    }
+
+    const cliente = escaparHTML(nomeCliente(orcamento.customer_id));
+    const tituloPdf = escaparHTML(orcamento.title);
+    const descricaoPdf = escaparHTML(orcamento.description ?? "");
+    const observacoesPdf = escaparHTML(orcamento.notes ?? "");
+    const statusPdf = escaparHTML(statusLabels[orcamento.status] ?? orcamento.status);
+    const dataEmissao = new Date(orcamento.created_at).toLocaleDateString("pt-BR");
+    const dataValidade = orcamento.valid_until
+      ? new Date(`${orcamento.valid_until}T12:00:00`).toLocaleDateString("pt-BR")
+      : "Não definida";
+
+    const linhas = (itensBanco ?? []).map((item) => {
+      const quantidade = Number(item.quantity);
+      const valorUnitario = Number(item.unit_price);
+      const subtotal = quantidade * valorUnitario;
+      return `
+        <tr>
+          <td>${escaparHTML(item.description)}</td>
+          <td class="right">${quantidade.toLocaleString("pt-BR")}</td>
+          <td class="right">${moeda(valorUnitario)}</td>
+          <td class="right">${moeda(subtotal)}</td>
+        </tr>
+      `;
+    }).join("");
+
+    janela.document.getElementById("documento")!.innerHTML = `
+      <header class="top">
+        <div>
+          <div class="brand">agendix<span>.</span></div>
+          <div class="muted">Gestão inteligente de negócios</div>
+        </div>
+        <div class="meta">
+          <strong>ORÇAMENTO Nº ${escaparHTML(orcamento.id.slice(0, 8).toUpperCase())}</strong><br />
+          Emissão: ${dataEmissao}<br />
+          Validade: ${dataValidade}<br />
+          Status: ${statusPdf}
+        </div>
+      </header>
+      <h1>${tituloPdf}</h1>
+      <section class="client">
+        <strong>PROPOSTA PARA</strong>
+        ${cliente}
+      </section>
+      ${descricaoPdf ? `<section><h2>Descrição do serviço</h2><div class="description">${descricaoPdf}</div></section>` : ""}
+      <section>
+        <h2>Serviços e materiais</h2>
+        <table>
+          <thead><tr><th>Descrição</th><th class="right">Qtd.</th><th class="right">Valor unit.</th><th class="right">Subtotal</th></tr></thead>
+          <tbody>${linhas || `<tr><td colspan="4">Nenhum item cadastrado.</td></tr>`}</tbody>
+        </table>
+        <div class="total"><div><span>VALOR TOTAL</span><strong>${moeda(Number(orcamento.total_amount))}</strong></div></div>
+      </section>
+      ${observacoesPdf ? `<section><h2>Condições e observações</h2><div class="notes">${observacoesPdf}</div></section>` : ""}
+      <div class="signatures">
+        <div class="line">Assinatura do responsável</div>
+        <div class="line">Assinatura do cliente</div>
+      </div>
+    `;
+  }
+
   return (
     <main className="min-h-screen bg-[#f5f7fb] text-slate-800 md:flex">
       <aside className="w-full bg-[#101c35] p-6 text-white md:min-h-screen md:w-64 md:shrink-0">
@@ -613,6 +749,13 @@ export default function OrcamentosPage() {
                             className="font-medium text-blue-600 hover:text-blue-800"
                           >
                             Visualizar / editar
+                          </button>
+
+                          <button
+                            onClick={() => gerarPdf(orcamento)}
+                            className="font-medium text-emerald-600 hover:text-emerald-800"
+                          >
+                            Gerar PDF
                           </button>
 
                           <button
