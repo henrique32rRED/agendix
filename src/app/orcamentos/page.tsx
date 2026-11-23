@@ -11,6 +11,7 @@ type Cliente = {
 };
 
 type Item = {
+  id?: string;
   description: string;
   quantity: number;
   unit_price: number;
@@ -24,6 +25,7 @@ type Orcamento = {
   total_amount: number;
   status: string;
   valid_until: string | null;
+  notes?: string | null;
   created_at: string;
 };
 
@@ -65,13 +67,14 @@ export default function OrcamentosPage() {
   const [salvando, setSalvando] = useState(false);
   const [modalAberto, setModalAberto] = useState(false);
   const [erro, setErro] = useState("");
+  const [orcamentoEditando, setOrcamentoEditando] = useState<string | null>(null);
+  const [itensOriginais, setItensOriginais] = useState<Item[]>([]);
 
   const [clienteId, setClienteId] = useState("");
   const [titulo, setTitulo] = useState("");
   const [descricao, setDescricao] = useState("");
   const [validade, setValidade] = useState("");
   const [observacoes, setObservacoes] = useState("");
-
   const [itens, setItens] = useState<Item[]>([
     { description: "", quantity: 1, unit_price: 0 },
   ]);
@@ -120,22 +123,22 @@ export default function OrcamentosPage() {
       supabase
         .from("quotes")
         .select(
-          "id, customer_id, title, description, total_amount, status, valid_until, created_at"
+          "id, customer_id, title, description, total_amount, status, valid_until, notes, created_at"
         )
         .eq("company_id", membro.company_id)
         .order("created_at", { ascending: false }),
     ]);
 
     if (resultadoClientes.error) {
-      setErro("Erro ao carregar clientes.");
       console.error(resultadoClientes.error);
+      setErro("Erro ao carregar clientes.");
     } else {
       setClientes(resultadoClientes.data ?? []);
     }
 
     if (resultadoOrcamentos.error) {
-      setErro("Erro ao carregar orçamentos.");
       console.error(resultadoOrcamentos.error);
+      setErro("Erro ao carregar orçamentos.");
     } else {
       setOrcamentos(resultadoOrcamentos.data ?? []);
     }
@@ -147,7 +150,7 @@ export default function OrcamentosPage() {
     carregarDados();
   }, []);
 
-  function abrirModal() {
+  function limparFormulario() {
     setErro("");
     setClienteId("");
     setTitulo("");
@@ -155,12 +158,54 @@ export default function OrcamentosPage() {
     setValidade("");
     setObservacoes("");
     setItens([{ description: "", quantity: 1, unit_price: 0 }]);
+    setItensOriginais([]);
+    setOrcamentoEditando(null);
+  }
+
+  function abrirNovoOrcamento() {
+    limparFormulario();
+    setModalAberto(true);
+  }
+
+  async function abrirEdicao(orcamento: Orcamento) {
+    setErro("");
+
+    const { data: itensBanco, error } = await supabase
+      .from("quote_items")
+      .select("id, description, quantity, unit_price")
+      .eq("quote_id", orcamento.id)
+      .order("created_at");
+
+    if (error) {
+      console.error(error);
+      setErro("Não foi possível carregar os itens deste orçamento.");
+      return;
+    }
+
+    const lista: Item[] = (itensBanco ?? []).map((item) => ({
+      id: item.id,
+      description: item.description,
+      quantity: Number(item.quantity),
+      unit_price: Number(item.unit_price),
+    }));
+
+    setOrcamentoEditando(orcamento.id);
+    setClienteId(orcamento.customer_id);
+    setTitulo(orcamento.title);
+    setDescricao(orcamento.description ?? "");
+    setValidade(orcamento.valid_until ?? "");
+    setObservacoes(orcamento.notes ?? "");
+    setItens(lista.length > 0 ? lista : [
+      { description: "", quantity: 1, unit_price: 0 },
+    ]);
+    setItensOriginais(lista);
+    setErro("");
     setModalAberto(true);
   }
 
   function adicionarItem() {
-    setItens([
-      ...itens,
+    setItens((anteriores) => [
+      ...anteriores,
       { description: "", quantity: 1, unit_price: 0 },
     ]);
   }
@@ -185,10 +230,7 @@ export default function OrcamentosPage() {
 
   function removerItem(index: number) {
     if (itens.length === 1) return;
-
-    setItens((anteriores) =>
-      anteriores.filter((_, i) => i !== index)
-    );
+    setItens((anteriores) => anteriores.filter((_, i) => i !== index));
   }
 
   async function salvarOrcamento() {
@@ -200,6 +242,7 @@ export default function OrcamentosPage() {
     }
 
     if (
+      itens.length === 0 ||
       itens.some(
         (item) =>
           !item.description.trim() ||
@@ -209,62 +252,129 @@ export default function OrcamentosPage() {
           item.unit_price < 0
       )
     ) {
-      setErro(
-        "Confira a descrição, a quantidade e o preço de todos os itens."
-      );
+      setErro("Confira a descrição, a quantidade e o preço de todos os itens.");
       return;
     }
 
     setSalvando(true);
 
     try {
-      const { data: orcamento, error: erroOrcamento } = await supabase
-        .from("quotes")
-        .insert({
-          company_id: companyId,
-          customer_id: clienteId,
-          title: titulo.trim(),
-          description: descricao.trim() || null,
-          total_amount: total,
-          status: "pending",
-          valid_until: validade || null,
-          notes: observacoes.trim() || null,
-        })
-        .select("id")
-        .single();
+      if (!orcamentoEditando) {
+        const { data: novoOrcamento, error: erroOrcamento } = await supabase
+          .from("quotes")
+          .insert({
+            company_id: companyId,
+            customer_id: clienteId,
+            title: titulo.trim(),
+            description: descricao.trim() || null,
+            total_amount: total,
+            status: "pending",
+            valid_until: validade || null,
+            notes: observacoes.trim() || null,
+          })
+          .select("id")
+          .single();
 
-      if (erroOrcamento || !orcamento) {
-        throw erroOrcamento ?? new Error("Não foi possível criar o orçamento.");
-      }
+        if (erroOrcamento || !novoOrcamento) {
+          throw erroOrcamento ?? new Error("Não foi possível criar o orçamento.");
+        }
 
-      const itensParaSalvar = itens.map((item) => ({
-        quote_id: orcamento.id,
-        description: item.description.trim(),
-        quantity: item.quantity,
-        unit_price: item.unit_price,
-      }));
+        const { error: erroItens } = await supabase
+          .from("quote_items")
+          .insert(
+            itens.map((item) => ({
+              quote_id: novoOrcamento.id,
+              description: item.description.trim(),
+              quantity: item.quantity,
+              unit_price: item.unit_price,
+            }))
+          );
 
-      const { error: erroItens } = await supabase
-        .from("quote_items")
-        .insert(itensParaSalvar);
+        if (erroItens) {
+          console.error(erroItens);
+          setErro(
+            "O orçamento foi criado, mas houve erro ao salvar os itens. Confira no Supabase antes de criar outro."
+          );
+          await carregarDados();
+          return;
+        }
+      } else {
+        // Atualiza os itens existentes e adiciona os novos.
+        // Os itens removidos só são excluídos depois das gravações.
 
-      if (erroItens) {
-        console.error("Erro ao salvar os itens:", erroItens);
+        const itensMantidos = itens.filter((item) => item.id);
+        const itensNovos = itens.filter((item) => !item.id);
 
-        setErro(
-          "O orçamento foi criado, mas houve um erro ao salvar os itens. Atualize a página e confira antes de criar outro."
+        for (const item of itensMantidos) {
+          const { error } = await supabase
+            .from("quote_items")
+            .update({
+              description: item.description.trim(),
+              quantity: item.quantity,
+              unit_price: item.unit_price,
+            })
+            .eq("id", item.id!)
+            .eq("quote_id", orcamentoEditando);
+
+          if (error) throw error;
+        }
+
+        if (itensNovos.length > 0) {
+          const { error } = await supabase
+            .from("quote_items")
+            .insert(
+              itensNovos.map((item) => ({
+                quote_id: orcamentoEditando,
+                description: item.description.trim(),
+                quantity: item.quantity,
+                unit_price: item.unit_price,
+              }))
+            );
+
+          if (error) throw error;
+        }
+
+        const idsMantidos = new Set(
+          itens.filter((item) => item.id).map((item) => item.id)
         );
 
-        await carregarDados();
-        return;
+        const idsRemovidos = itensOriginais
+          .filter((item) => item.id && !idsMantidos.has(item.id))
+          .map((item) => item.id!);
+
+        if (idsRemovidos.length > 0) {
+          const { error } = await supabase
+            .from("quote_items")
+            .delete()
+            .eq("quote_id", orcamentoEditando)
+            .in("id", idsRemovidos);
+
+          if (error) throw error;
+        }
+
+        const { error: erroAtualizacao } = await supabase
+          .from("quotes")
+          .update({
+            customer_id: clienteId,
+            title: titulo.trim(),
+            description: descricao.trim() || null,
+            total_amount: total,
+            valid_until: validade || null,
+            notes: observacoes.trim() || null,
+          })
+          .eq("id", orcamentoEditando)
+          .eq("company_id", companyId);
+
+        if (erroAtualizacao) throw erroAtualizacao;
       }
 
       setModalAberto(false);
+      limparFormulario();
       await carregarDados();
     } catch (error) {
       console.error("Erro ao salvar orçamento:", error);
       setErro(
-        "Não foi possível salvar o orçamento. Confira os dados e tente novamente."
+        "Ocorreu um erro ao salvar. Confira os dados e tente novamente. Se estava editando, confira os itens no banco antes de repetir."
       );
     } finally {
       setSalvando(false);
@@ -310,9 +420,7 @@ export default function OrcamentosPage() {
   }
 
   function nomeCliente(id: string) {
-    return (
-      clientes.find((cliente) => cliente.id === id)?.name ?? "Cliente"
-    );
+    return clientes.find((cliente) => cliente.id === id)?.name ?? "Cliente";
   }
 
   return (
@@ -376,7 +484,7 @@ export default function OrcamentosPage() {
           </div>
 
           <button
-            onClick={abrirModal}
+            onClick={abrirNovoOrcamento}
             disabled={clientes.length === 0}
             className="rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -386,10 +494,7 @@ export default function OrcamentosPage() {
 
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[
-            {
-              label: "Total de orçamentos",
-              value: orcamentos.length,
-            },
+            { label: "Total de orçamentos", value: orcamentos.length },
             {
               label: "Pendentes",
               value: orcamentos.filter((o) => o.status === "pending").length,
@@ -403,10 +508,7 @@ export default function OrcamentosPage() {
               value: moeda(
                 orcamentos
                   .filter((o) => o.status === "approved")
-                  .reduce(
-                    (soma, o) => soma + Number(o.total_amount),
-                    0
-                  )
+                  .reduce((soma, o) => soma + Number(o.total_amount), 0)
               ),
             },
           ].map((item) => (
@@ -430,11 +532,9 @@ export default function OrcamentosPage() {
 
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="border-b border-slate-100 p-5">
-            <h3 className="font-bold text-slate-900">
-              Todos os orçamentos
-            </h3>
+            <h3 className="font-bold text-slate-900">Todos os orçamentos</h3>
             <p className="mt-1 text-xs text-slate-400">
-              Consulte os valores e acompanhe a situação de cada proposta.
+              Clique em visualizar para consultar ou editar uma proposta.
             </p>
           </div>
 
@@ -454,7 +554,7 @@ export default function OrcamentosPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[750px] text-left text-sm">
+              <table className="w-full min-w-[850px] text-left text-sm">
                 <thead className="bg-slate-50 text-slate-500">
                   <tr>
                     <th className="px-5 py-4 font-semibold">Orçamento</th>
@@ -468,18 +568,13 @@ export default function OrcamentosPage() {
 
                 <tbody>
                   {orcamentos.map((orcamento) => (
-                    <tr
-                      key={orcamento.id}
-                      className="border-t border-slate-100"
-                    >
+                    <tr key={orcamento.id} className="border-t border-slate-100">
                       <td className="px-5 py-4">
                         <p className="font-semibold text-slate-800">
                           {orcamento.title}
                         </p>
                         <p className="mt-1 text-xs text-slate-400">
-                          {new Date(
-                            orcamento.created_at
-                          ).toLocaleDateString("pt-BR")}
+                          {new Date(orcamento.created_at).toLocaleDateString("pt-BR")}
                         </p>
                       </td>
 
@@ -493,45 +588,40 @@ export default function OrcamentosPage() {
 
                       <td className="px-5 py-4 text-slate-500">
                         {orcamento.valid_until
-                          ? new Date(
-                              `${orcamento.valid_until}T12:00:00`
-                            ).toLocaleDateString("pt-BR")
+                          ? new Date(`${orcamento.valid_until}T12:00:00`).toLocaleDateString("pt-BR")
                           : "Não definida"}
                       </td>
 
                       <td className="px-5 py-4">
                         <select
                           value={orcamento.status}
-                          onChange={(e) =>
-                            alterarStatus(
-                              orcamento.id,
-                              e.target.value
-                            )
-                          }
-                          className={`rounded-full px-3 py-2 text-xs font-semibold outline-none ${
-                            statusColors[orcamento.status] ??
-                            "bg-slate-100"
-                          }`}
+                          onChange={(e) => alterarStatus(orcamento.id, e.target.value)}
+                          className={`rounded-full px-3 py-2 text-xs font-semibold outline-none ${statusColors[orcamento.status] ?? "bg-slate-100"}`}
                         >
-                          {Object.entries(statusLabels).map(
-                            ([valor, label]) => (
-                              <option key={valor} value={valor}>
-                                {label}
-                              </option>
-                            )
-                          )}
+                          {Object.entries(statusLabels).map(([valor, label]) => (
+                            <option key={valor} value={valor}>
+                              {label}
+                            </option>
+                          ))}
                         </select>
                       </td>
 
                       <td className="px-5 py-4">
-                        <button
-                          onClick={() =>
-                            excluirOrcamento(orcamento.id)
-                          }
-                          className="font-medium text-red-500 hover:text-red-700"
-                        >
-                          Excluir
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <button
+                            onClick={() => abrirEdicao(orcamento)}
+                            className="font-medium text-blue-600 hover:text-blue-800"
+                          >
+                            Visualizar / editar
+                          </button>
+
+                          <button
+                            onClick={() => excluirOrcamento(orcamento.id)}
+                            className="font-medium text-red-500 hover:text-red-700"
+                          >
+                            Excluir
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -552,15 +642,18 @@ export default function OrcamentosPage() {
             <div className="mb-6 flex items-center justify-between">
               <div>
                 <h3 className="text-xl font-bold text-slate-900">
-                  Novo orçamento
+                  {orcamentoEditando ? "Visualizar / editar orçamento" : "Novo orçamento"}
                 </h3>
                 <p className="mt-1 text-sm text-slate-500">
-                  Preencha os dados e adicione os serviços ou materiais da proposta.
+                  Consulte ou altere os dados e os itens desta proposta.
                 </p>
               </div>
 
               <button
-                onClick={() => setModalAberto(false)}
+                onClick={() => {
+                  setModalAberto(false);
+                  limparFormulario();
+                }}
                 className="rounded-lg px-3 py-2 text-xl text-slate-400 hover:bg-slate-100"
                 aria-label="Fechar formulário"
               >
@@ -577,8 +670,8 @@ export default function OrcamentosPage() {
             <div className="grid gap-5 sm:grid-cols-2">
               <label className="text-sm font-medium text-slate-700">
                 Cliente *
-                <p className="mt-1 text-xs font-normal leading-5 text-slate-400">
-                  Selecione o cliente para quem este orçamento será criado.
+                <p className="mt-1 text-xs font-normal text-slate-400">
+                  Selecione o cliente desta proposta.
                 </p>
                 <select
                   value={clienteId}
@@ -596,8 +689,8 @@ export default function OrcamentosPage() {
 
               <label className="text-sm font-medium text-slate-700">
                 Título do orçamento *
-                <p className="mt-1 text-xs font-normal leading-5 text-slate-400">
-                  Dê um nome para identificar a proposta. Ex.: Reforma de banco automotivo.
+                <p className="mt-1 text-xs font-normal text-slate-400">
+                  Nome para identificar a proposta.
                 </p>
                 <input
                   value={titulo}
@@ -609,8 +702,8 @@ export default function OrcamentosPage() {
 
               <label className="text-sm font-medium text-slate-700">
                 Validade da proposta
-                <p className="mt-1 text-xs font-normal leading-5 text-slate-400">
-                  Defina até qual data o cliente poderá aceitar esta proposta.
+                <p className="mt-1 text-xs font-normal text-slate-400">
+                  Último dia em que a proposta poderá ser aceita.
                 </p>
                 <input
                   type="date"
@@ -622,13 +715,13 @@ export default function OrcamentosPage() {
 
               <label className="text-sm font-medium text-slate-700">
                 Descrição
-                <p className="mt-1 text-xs font-normal leading-5 text-slate-400">
-                  Resuma o trabalho que será realizado e seus detalhes principais.
+                <p className="mt-1 text-xs font-normal text-slate-400">
+                  Resuma o trabalho que será realizado.
                 </p>
                 <input
                   value={descricao}
                   onChange={(e) => setDescricao(e.target.value)}
-                  placeholder="Ex.: Reforma completa dos bancos dianteiros"
+                  placeholder="Ex.: Reforma completa dos bancos"
                   className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-3 font-normal outline-none focus:border-emerald-500"
                 />
               </label>
@@ -640,8 +733,8 @@ export default function OrcamentosPage() {
                   <h4 className="font-bold text-slate-900">
                     Serviços e materiais
                   </h4>
-                  <p className="mt-1 text-xs leading-5 text-slate-400">
-                    Adicione cada serviço ou material separadamente. O total será calculado automaticamente.
+                  <p className="mt-1 text-xs text-slate-400">
+                    Altere os itens, quantidades e preços. O total será recalculado.
                   </p>
                 </div>
 
@@ -656,18 +749,17 @@ export default function OrcamentosPage() {
               <div className="space-y-4">
                 {itens.map((item, index) => (
                   <div
-                    key={index}
+                    key={item.id ?? `novo-${index}`}
                     className="rounded-xl border border-slate-200 bg-slate-50/50 p-4"
                   >
                     <div className="mb-3 flex items-center justify-between">
                       <p className="text-sm font-semibold text-slate-700">
                         Item {index + 1}
                       </p>
-
                       <button
                         onClick={() => removerItem(index)}
                         disabled={itens.length === 1}
-                        className="text-sm font-medium text-red-500 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-30"
+                        className="text-sm font-medium text-red-500 hover:text-red-700 disabled:opacity-30"
                       >
                         Remover
                       </button>
@@ -676,70 +768,47 @@ export default function OrcamentosPage() {
                     <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_110px_150px]">
                       <label className="text-xs font-semibold text-slate-600">
                         Serviço ou material
-                        <p className="mt-1 font-normal text-slate-400">
-                          Informe o que será cobrado.
-                        </p>
                         <input
                           value={item.description}
                           onChange={(e) =>
-                            atualizarItem(
-                              index,
-                              "description",
-                              e.target.value
-                            )
+                            atualizarItem(index, "description", e.target.value)
                           }
-                          placeholder="Ex.: Mão de obra para reforma do banco"
+                          placeholder="Ex.: Mão de obra"
                           className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-3 text-sm font-normal outline-none focus:border-emerald-500"
                         />
                       </label>
 
                       <label className="text-xs font-semibold text-slate-600">
                         Quantidade
-                        <p className="mt-1 font-normal text-slate-400">
-                          Unidades ou horas.
-                        </p>
                         <input
                           type="number"
                           min="0.01"
                           step="0.01"
                           value={item.quantity}
                           onChange={(e) =>
-                            atualizarItem(
-                              index,
-                              "quantity",
-                              e.target.value
-                            )
+                            atualizarItem(index, "quantity", e.target.value)
                           }
-                          placeholder="Ex.: 2"
                           className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-3 text-sm font-normal outline-none focus:border-emerald-500"
                         />
                       </label>
 
                       <label className="text-xs font-semibold text-slate-600">
                         Valor por unidade (R$)
-                        <p className="mt-1 font-normal text-slate-400">
-                          Preço de cada unidade.
-                        </p>
                         <input
                           type="number"
                           min="0"
                           step="0.01"
                           value={item.unit_price}
                           onChange={(e) =>
-                            atualizarItem(
-                              index,
-                              "unit_price",
-                              e.target.value
-                            )
+                            atualizarItem(index, "unit_price", e.target.value)
                           }
-                          placeholder="Ex.: 75,00"
                           className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-3 text-sm font-normal outline-none focus:border-emerald-500"
                         />
                       </label>
                     </div>
 
                     <div className="mt-3 border-t border-slate-100 pt-3 text-right text-sm">
-                      <span className="text-slate-500">Subtotal do item: </span>
+                      <span className="text-slate-500">Subtotal: </span>
                       <span className="font-semibold text-slate-800">
                         {moeda(item.quantity * item.unit_price)}
                       </span>
@@ -751,23 +820,21 @@ export default function OrcamentosPage() {
 
             <label className="mt-6 block text-sm font-medium text-slate-700">
               Observações
-              <p className="mt-1 text-xs font-normal leading-5 text-slate-400">
-                Informe condições de pagamento, prazo de entrega, garantia ou outros detalhes importantes.
+              <p className="mt-1 text-xs font-normal text-slate-400">
+                Condições de pagamento, prazo, garantia e outros detalhes.
               </p>
               <textarea
                 value={observacoes}
                 onChange={(e) => setObservacoes(e.target.value)}
                 rows={3}
-                placeholder="Ex.: Pagamento de 50% na entrada e restante na entrega."
+                placeholder="Ex.: 50% na entrada e restante na entrega."
                 className="mt-2 w-full rounded-xl border border-slate-200 px-3 py-3 font-normal outline-none focus:border-emerald-500"
               />
             </label>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-5">
               <div>
-                <p className="text-sm text-slate-500">
-                  Valor total da proposta
-                </p>
+                <p className="text-sm text-slate-500">Valor total da proposta</p>
                 <p className="text-2xl font-bold text-emerald-600">
                   {moeda(total)}
                 </p>
@@ -778,7 +845,10 @@ export default function OrcamentosPage() {
 
               <div className="flex gap-3">
                 <button
-                  onClick={() => setModalAberto(false)}
+                  onClick={() => {
+                    setModalAberto(false);
+                    limparFormulario();
+                  }}
                   className="rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50"
                 >
                   Cancelar
@@ -789,7 +859,11 @@ export default function OrcamentosPage() {
                   disabled={salvando}
                   className="rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  {salvando ? "Salvando..." : "Salvar orçamento"}
+                  {salvando
+                    ? "Salvando..."
+                    : orcamentoEditando
+                      ? "Salvar alterações"
+                      : "Salvar orçamento"}
                 </button>
               </div>
             </div>
