@@ -1,18 +1,24 @@
 
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
-import { Users, Plus, Search, Trash2, X, Pencil } from "lucide-react";
 
-type Cliente = {
+type Stat = {
+  label: string;
+  value: string;
+  icon: string;
+  detail: string;
+};
+
+type Activity = {
   id: string;
-  name: string;
-  phone: string;
-  email: string | null;
-  customer_type: string;
-  notes: string | null;
+  type: "customer" | "appointment";
+  title: string;
+  description: string;
+  created_at: string;
+  status?: string;
 };
 
 const menu = [
@@ -24,204 +30,206 @@ const menu = [
   ["✧", "Atendente IA", "/atendente"],
 ];
 
-export default function Clientes() {
-  const [clientes, setClientes] = useState<Cliente[]>([]);
-  const [companyId, setCompanyId] = useState("");
-  const [busca, setBusca] = useState("");
-  const [modal, setModal] = useState(false);
-  const [clienteEditando, setClienteEditando] = useState<string | null>(null);
-  const [carregando, setCarregando] = useState(true);
-  const [salvando, setSalvando] = useState(false);
-  const [erro, setErro] = useState("");
+export default function Home() {
+  const [stats, setStats] = useState<Stat[]>([
+    {
+      label: "Atendimentos hoje",
+      value: "...",
+      icon: "💬",
+      detail: "Consultando dados...",
+    },
+    {
+      label: "Clientes cadastrados",
+      value: "...",
+      icon: "👥",
+      detail: "Consultando dados...",
+    },
+    {
+      label: "Orçamentos pendentes",
+      value: "—",
+      icon: "📋",
+      detail: "Módulo em desenvolvimento",
+    },
+    {
+      label: "Serviços em andamento",
+      value: "—",
+      icon: "🔧",
+      detail: "Módulo em desenvolvimento",
+    },
+  ]);
 
-  const [form, setForm] = useState({
-    name: "",
-    phone: "",
-    email: "",
-    customer_type: "Pessoa física",
-    notes: "",
-  });
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [loadingActivities, setLoadingActivities] = useState(true);
 
-  async function carregarClientes() {
-    setCarregando(true);
-    setErro("");
+  useEffect(() => {
+    let ativo = true;
 
-    try {
+    async function carregarDashboard() {
       const {
         data: { user },
-        error: userError,
+        error: erroUsuario,
       } = await supabase.auth.getUser();
 
-      if (userError || !user) {
-        throw new Error("Sua sessão expirou. Faça login novamente.");
+      if (erroUsuario || !user) {
+        console.error("Erro ao identificar usuário:", erroUsuario);
+        if (ativo) setLoadingActivities(false);
+        return;
       }
 
-      const { data: membro, error: membroError } = await supabase
+      const { data: membro, error: erroMembro } = await supabase
         .from("company_members")
         .select("company_id")
         .eq("user_id", user.id)
-        .limit(1)
-        .maybeSingle();
+        .single();
 
-      if (membroError || !membro) {
-        throw new Error("Não encontramos uma empresa vinculada à sua conta.");
+      if (erroMembro || !membro) {
+        console.error("Erro ao localizar empresa:", erroMembro);
+        if (ativo) setLoadingActivities(false);
+        return;
       }
 
-      setCompanyId(membro.company_id);
+      const agora = new Date();
 
-      const { data, error } = await supabase
-        .from("customers")
-        .select("id, name, phone, email, customer_type, notes")
-        .eq("company_id", membro.company_id)
-        .order("name");
-
-      if (error) throw error;
-
-      setClientes(data || []);
-    } catch (error) {
-      setErro(
-        error instanceof Error
-          ? error.message
-          : "Não foi possível carregar os clientes."
+      const inicioHoje = new Date(
+        agora.getFullYear(),
+        agora.getMonth(),
+        agora.getDate()
       );
-    } finally {
-      setCarregando(false);
-    }
-  }
 
-  useEffect(() => {
-    carregarClientes();
+      const inicioAmanha = new Date(
+        agora.getFullYear(),
+        agora.getMonth(),
+        agora.getDate() + 1
+      );
+
+      const [clientes, atendimentos, clientesRecentes, atendimentosRecentes] =
+        await Promise.all([
+          supabase
+            .from("customers")
+            .select("*", { count: "exact", head: true })
+            .eq("company_id", membro.company_id),
+
+          supabase
+            .from("appointments")
+            .select("*", { count: "exact", head: true })
+            .eq("company_id", membro.company_id)
+            .gte("start_at", inicioHoje.toISOString())
+            .lt("start_at", inicioAmanha.toISOString()),
+
+          supabase
+            .from("customers")
+            .select("id, name, created_at")
+            .eq("company_id", membro.company_id)
+            .order("created_at", { ascending: false })
+            .limit(5),
+
+          supabase
+            .from("appointments")
+            .select("id, title, status, created_at")
+            .eq("company_id", membro.company_id)
+            .order("created_at", { ascending: false })
+            .limit(5),
+        ]);
+
+      if (clientes.error) {
+        console.error("Erro ao consultar clientes:", clientes.error);
+      }
+
+      if (atendimentos.error) {
+        console.error("Erro ao consultar atendimentos:", atendimentos.error);
+      }
+
+      if (clientesRecentes.error) {
+        console.error(
+          "Erro ao consultar clientes recentes:",
+          clientesRecentes.error
+        );
+      }
+
+      if (atendimentosRecentes.error) {
+        console.error(
+          "Erro ao consultar atendimentos recentes:",
+          atendimentosRecentes.error
+        );
+      }
+
+      if (!ativo) return;
+
+      setStats([
+        {
+          label: "Atendimentos hoje",
+          value: String(atendimentos.count ?? 0),
+          icon: "💬",
+          detail: "Agendamentos para hoje",
+        },
+        {
+          label: "Clientes cadastrados",
+          value: String(clientes.count ?? 0),
+          icon: "👥",
+          detail: "Clientes registrados",
+        },
+        {
+          label: "Orçamentos pendentes",
+          value: "—",
+          icon: "📋",
+          detail: "Módulo em desenvolvimento",
+        },
+        {
+          label: "Serviços em andamento",
+          value: "—",
+          icon: "🔧",
+          detail: "Módulo em desenvolvimento",
+        },
+      ]);
+
+      const listaClientes: Activity[] = (clientesRecentes.data ?? []).map(
+        (cliente) => ({
+          id: cliente.id,
+          type: "customer",
+          title: `Novo cliente: ${cliente.name}`,
+          description: "Cliente cadastrado na empresa",
+          created_at: cliente.created_at,
+        })
+      );
+
+      const listaAtendimentos: Activity[] = (
+        atendimentosRecentes.data ?? []
+      ).map((atendimento) => ({
+        id: atendimento.id,
+        type: "appointment",
+        title: `Novo atendimento: ${atendimento.title}`,
+        description: `Status atual: ${atendimento.status}`,
+        created_at: atendimento.created_at,
+        status: atendimento.status,
+      }));
+
+      const listaCompleta = [...listaClientes, ...listaAtendimentos]
+        .sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() -
+            new Date(a.created_at).getTime()
+        )
+        .slice(0, 6);
+
+      setActivities(listaCompleta);
+      setLoadingActivities(false);
+    }
+
+    carregarDashboard();
+
+    return () => {
+      ativo = false;
+    };
   }, []);
 
-  function abrirNovoCliente() {
-    setClienteEditando(null);
-    setForm({
-      name: "",
-      phone: "",
-      email: "",
-      customer_type: "Pessoa física",
-      notes: "",
+  function formatarData(data: string) {
+    return new Date(data).toLocaleString("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
     });
-    setErro("");
-    setModal(true);
   }
-
-  function abrirEdicao(cliente: Cliente) {
-    setClienteEditando(cliente.id);
-    setForm({
-      name: cliente.name,
-      phone: cliente.phone,
-      email: cliente.email || "",
-      customer_type: cliente.customer_type,
-      notes: cliente.notes || "",
-    });
-    setErro("");
-    setModal(true);
-  }
-
-  async function salvarCliente(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setErro("");
-
-    if (!form.name.trim() || !form.phone.trim()) {
-      setErro("Preencha o nome e o telefone.");
-      return;
-    }
-
-    setSalvando(true);
-
-    const dadosCliente = {
-      name: form.name.trim(),
-      phone: form.phone.trim(),
-      email: form.email.trim() || null,
-      customer_type: form.customer_type,
-      notes: form.notes.trim() || null,
-    };
-
-    try {
-      if (clienteEditando) {
-        const { data, error } = await supabase
-          .from("customers")
-          .update(dadosCliente)
-          .eq("id", clienteEditando)
-          .eq("company_id", companyId)
-          .select("id, name, phone, email, customer_type, notes")
-          .single();
-
-        if (error) throw error;
-
-        setClientes((anteriores) =>
-          anteriores
-            .map((cliente) =>
-              cliente.id === clienteEditando ? data : cliente
-            )
-            .sort((a, b) => a.name.localeCompare(b.name))
-        );
-      } else {
-        const { data, error } = await supabase
-          .from("customers")
-          .insert({
-            company_id: companyId,
-            ...dadosCliente,
-          })
-          .select("id, name, phone, email, customer_type, notes")
-          .single();
-
-        if (error) throw error;
-
-        setClientes((anteriores) =>
-          [...anteriores, data].sort((a, b) =>
-            a.name.localeCompare(b.name)
-          )
-        );
-      }
-
-      setForm({
-        name: "",
-        phone: "",
-        email: "",
-        customer_type: "Pessoa física",
-        notes: "",
-      });
-
-      setClienteEditando(null);
-      setModal(false);
-    } catch (error) {
-      setErro(
-        "Não foi possível salvar o cliente: " +
-          (error instanceof Error ? error.message : "Erro desconhecido.")
-      );
-    } finally {
-      setSalvando(false);
-    }
-  }
-
-  async function excluirCliente(id: string) {
-    if (!confirm("Deseja realmente excluir este cliente?")) return;
-
-    setErro("");
-
-    const { error } = await supabase
-      .from("customers")
-      .delete()
-      .eq("id", id)
-      .eq("company_id", companyId);
-
-    if (error) {
-      setErro("Não foi possível excluir o cliente: " + error.message);
-      return;
-    }
-
-    setClientes((anteriores) =>
-      anteriores.filter((cliente) => cliente.id !== id)
-    );
-  }
-
-  const filtrados = clientes.filter((cliente) =>
-    `${cliente.name} ${cliente.phone} ${cliente.email || ""}`
-      .toLowerCase()
-      .includes(busca.toLowerCase())
-  );
 
   return (
     <main className="min-h-screen bg-[#f5f7fb] text-slate-800 md:flex">
@@ -240,12 +248,12 @@ export default function Clientes() {
         </p>
 
         <nav className="space-y-2">
-          {menu.map(([icon, label, href]) => (
+          {menu.map(([icon, label, href], index) => (
             <Link
               key={label}
               href={href}
               className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${
-                href === "/clientes"
+                index === 0
                   ? "bg-emerald-500 text-white"
                   : "text-slate-300 hover:bg-white/10"
               }`}
@@ -272,208 +280,137 @@ export default function Clientes() {
       </aside>
 
       <section className="min-w-0 flex-1 p-5 md:p-9">
-        <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <header className="mb-9 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="text-sm text-slate-500">Gestão comercial</p>
-            <h2 className="mt-1 text-3xl font-bold text-slate-900">
-              Clientes
-            </h2>
-            <p className="mt-2 text-sm text-slate-500">
-              Gerencie os clientes da sua empresa.
+            <p className="text-sm text-slate-500">
+              Painel administrativo
             </p>
+            <h2 className="mt-1 text-2xl font-bold text-slate-900">
+              Visão geral
+            </h2>
           </div>
 
-          <button
-            onClick={abrirNovoCliente}
-            className="flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-600"
-          >
-            <Plus size={18} />
-            Novo cliente
-          </button>
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+            <span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-500" />
+            Ambiente de desenvolvimento
+          </div>
         </header>
 
-        <section className="mb-6 grid gap-4 sm:grid-cols-2">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <Users className="mb-3 text-emerald-600" />
-            <p className="text-sm text-slate-500">Total de clientes</p>
-            <p className="mt-1 text-3xl font-bold">{clientes.length}</p>
-          </div>
+        <div className="mb-8 rounded-2xl bg-[#142442] p-7 text-white shadow-sm">
+          <p className="text-sm text-emerald-300">
+            Bem-vindo ao Agendix
+          </p>
+          <h3 className="mt-2 text-2xl font-bold">
+            Sua empresa, mais organizada.
+          </h3>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">
+            Gerencie clientes, acompanhe orçamentos e organize seus serviços
+            em um único lugar.
+          </p>
+        </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <Search className="mb-3 text-emerald-600" />
-            <p className="text-sm text-slate-500">Clientes encontrados</p>
-            <p className="mt-1 text-3xl font-bold">{filtrados.length}</p>
-          </div>
-        </section>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {stats.map((stat) => (
+            <div
+              key={stat.label}
+              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-sm text-slate-500">{stat.label}</p>
+                <span className="text-xl">{stat.icon}</span>
+              </div>
 
-        {erro && (
-          <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-            {erro}
-          </div>
-        )}
-
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-5 flex items-center gap-3 rounded-xl border border-slate-200 px-4">
-            <Search size={18} className="text-slate-400" />
-            <input
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder="Pesquisar por nome, telefone ou e-mail..."
-              className="w-full py-3 text-sm text-slate-800 outline-none placeholder:text-slate-400"
-            />
-          </div>
-
-          {carregando ? (
-            <div className="py-16 text-center text-sm text-slate-500">
-              Carregando clientes...
-            </div>
-          ) : filtrados.length === 0 ? (
-            <div className="py-16 text-center">
-              <Users size={40} className="mx-auto text-slate-300" />
-              <p className="mt-4 font-semibold text-slate-700">
-                Nenhum cliente encontrado
+              <p className="mt-5 text-3xl font-bold text-slate-900">
+                {stat.value}
               </p>
-              <p className="mt-2 text-sm text-slate-400">
-                Cadastre seu primeiro cliente para começar.
+
+              <p className="mt-2 text-xs text-slate-400">
+                {stat.detail}
               </p>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm text-slate-800">
-                <thead className="border-b text-slate-500">
-                  <tr>
-                    <th className="p-3 font-semibold">Nome</th>
-                    <th className="p-3 font-semibold">Telefone</th>
-                    <th className="p-3 font-semibold">E-mail</th>
-                    <th className="p-3 font-semibold">Tipo</th>
-                    <th className="p-3 font-semibold">Ação</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtrados.map((cliente) => (
-                    <tr key={cliente.id} className="border-b last:border-0">
-                      <td className="p-3 font-medium">{cliente.name}</td>
-                      <td className="p-3">{cliente.phone}</td>
-                      <td className="p-3">{cliente.email || "—"}</td>
-                      <td className="p-3">{cliente.customer_type}</td>
-                      <td className="p-3">
-                        <div className="flex items-center gap-3">
-                          <button
-                            onClick={() => abrirEdicao(cliente)}
-                            className="text-blue-500 hover:text-blue-700"
-                            title="Editar cliente"
-                          >
-                            <Pencil size={18} />
-                          </button>
+          ))}
+        </div>
 
-                          <button
-                            onClick={() => excluirCliente(cliente.id)}
-                            className="text-red-500 hover:text-red-700"
-                            title="Excluir cliente"
-                          >
-                            <Trash2 size={18} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <div className="mt-8 grid gap-5 lg:grid-cols-2">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-900">
+                Atividade recente
+              </h3>
+              <span className="text-xs text-slate-400">
+                Últimos registros
+              </span>
             </div>
-          )}
-        </section>
+
+            <div className="mt-5 space-y-4">
+              {loadingActivities ? (
+                <p className="py-8 text-center text-sm text-slate-400">
+                  Carregando atividades...
+                </p>
+              ) : activities.length === 0 ? (
+                <div className="py-8 text-center">
+                  <p className="text-3xl">📭</p>
+                  <p className="mt-3 font-medium text-slate-700">
+                    Nenhuma atividade registrada
+                  </p>
+                  <p className="mt-1 text-sm text-slate-400">
+                    Os novos clientes e atendimentos aparecerão aqui.
+                  </p>
+                </div>
+              ) : (
+                activities.map((activity) => (
+                  <div
+                    key={`${activity.type}-${activity.id}`}
+                    className="flex items-start gap-3 border-b border-slate-100 pb-4 last:border-0 last:pb-0"
+                  >
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-lg">
+                      {activity.type === "customer" ? "👤" : "📅"}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-800">
+                        {activity.title}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {activity.description}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {formatarData(activity.created_at)}
+                      </p>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <h3 className="font-bold text-slate-900">
+              Próximas etapas
+            </h3>
+
+            <div className="mt-5 space-y-5">
+              {[
+                "Configurar cadastro de clientes",
+                "Desenvolver controle de orçamentos",
+                "Criar gerenciamento de serviços",
+                "Integrar atendente inteligente",
+              ].map((item, index) => (
+                <div key={item} className="flex items-center gap-3">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-sm font-semibold text-emerald-700">
+                    {index + 1}
+                  </span>
+                  <p className="text-sm text-slate-600">{item}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
 
         <footer className="mt-10 text-center text-xs text-slate-400">
           Agendix · Plataforma de gestão comercial
         </footer>
       </section>
-
-      {modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-            <div className="mb-6 flex items-center justify-between">
-              <h3 className="text-xl font-bold text-slate-900">
-                {clienteEditando ? "Editar cliente" : "Novo cliente"}
-              </h3>
-              <button
-                onClick={() => {
-                  setModal(false);
-                  setClienteEditando(null);
-                  setErro("");
-                }}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X />
-              </button>
-            </div>
-
-            <form onSubmit={salvarCliente} className="space-y-4">
-              <input
-                required
-                placeholder="Nome completo *"
-                value={form.name}
-                onChange={(e) =>
-                  setForm({ ...form, name: e.target.value })
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800"
-              />
-
-              <input
-                required
-                placeholder="Telefone / WhatsApp *"
-                value={form.phone}
-                onChange={(e) =>
-                  setForm({ ...form, phone: e.target.value })
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800"
-              />
-
-              <input
-                type="email"
-                placeholder="E-mail (opcional)"
-                value={form.email}
-                onChange={(e) =>
-                  setForm({ ...form, email: e.target.value })
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800"
-              />
-
-              <select
-                value={form.customer_type}
-                onChange={(e) =>
-                  setForm({ ...form, customer_type: e.target.value })
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800"
-              >
-                <option>Pessoa física</option>
-                <option>Pessoa jurídica</option>
-              </select>
-
-              <textarea
-                rows={3}
-                placeholder="Observações"
-                value={form.notes}
-                onChange={(e) =>
-                  setForm({ ...form, notes: e.target.value })
-                }
-                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-sm text-slate-800"
-              />
-
-              <button
-                type="submit"
-                disabled={salvando || !companyId}
-                className="w-full rounded-xl bg-emerald-500 p-3 font-semibold text-white hover:bg-emerald-600 disabled:opacity-60"
-              >
-                {salvando
-                  ? "Salvando..."
-                  : clienteEditando
-                    ? "Salvar alterações"
-                    : "Salvar cliente"}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
     </main>
   );
 }
