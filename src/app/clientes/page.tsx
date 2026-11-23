@@ -4,7 +4,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
-import { Users, Plus, Search, Trash2, X } from "lucide-react";
+import { Users, Plus, Search, Trash2, X, Pencil } from "lucide-react";
 
 type Cliente = {
   id: string;
@@ -29,6 +29,7 @@ export default function Clientes() {
   const [companyId, setCompanyId] = useState("");
   const [busca, setBusca] = useState("");
   const [modal, setModal] = useState(false);
+  const [clienteEditando, setClienteEditando] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
@@ -46,8 +47,10 @@ export default function Clientes() {
     setErro("");
 
     try {
-      const { data: { user }, error: userError } =
-        await supabase.auth.getUser();
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
 
       if (userError || !user) {
         throw new Error("Sua sessão expirou. Faça login novamente.");
@@ -90,6 +93,32 @@ export default function Clientes() {
     carregarClientes();
   }, []);
 
+  function abrirNovoCliente() {
+    setClienteEditando(null);
+    setForm({
+      name: "",
+      phone: "",
+      email: "",
+      customer_type: "Pessoa física",
+      notes: "",
+    });
+    setErro("");
+    setModal(true);
+  }
+
+  function abrirEdicao(cliente: Cliente) {
+    setClienteEditando(cliente.id);
+    setForm({
+      name: cliente.name,
+      phone: cliente.phone,
+      email: cliente.email || "",
+      customer_type: cliente.customer_type,
+      notes: cliente.notes || "",
+    });
+    setErro("");
+    setModal(true);
+  }
+
   async function salvarCliente(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setErro("");
@@ -101,41 +130,70 @@ export default function Clientes() {
 
     setSalvando(true);
 
-    const { data, error } = await supabase
-      .from("customers")
-      .insert({
-        company_id: companyId,
-        name: form.name.trim(),
-        phone: form.phone.trim(),
-        email: form.email.trim() || null,
-        customer_type: form.customer_type,
-        notes: form.notes.trim() || null,
-      })
-      .select("id, name, phone, email, customer_type, notes")
-      .single();
+    const dadosCliente = {
+      name: form.name.trim(),
+      phone: form.phone.trim(),
+      email: form.email.trim() || null,
+      customer_type: form.customer_type,
+      notes: form.notes.trim() || null,
+    };
 
-    setSalvando(false);
+    try {
+      if (clienteEditando) {
+        const { data, error } = await supabase
+          .from("customers")
+          .update(dadosCliente)
+          .eq("id", clienteEditando)
+          .eq("company_id", companyId)
+          .select("id, name, phone, email, customer_type, notes")
+          .single();
 
-    if (error) {
-      setErro("Não foi possível salvar o cliente: " + error.message);
-      return;
+        if (error) throw error;
+
+        setClientes((anteriores) =>
+          anteriores
+            .map((cliente) =>
+              cliente.id === clienteEditando ? data : cliente
+            )
+            .sort((a, b) => a.name.localeCompare(b.name))
+        );
+      } else {
+        const { data, error } = await supabase
+          .from("customers")
+          .insert({
+            company_id: companyId,
+            ...dadosCliente,
+          })
+          .select("id, name, phone, email, customer_type, notes")
+          .single();
+
+        if (error) throw error;
+
+        setClientes((anteriores) =>
+          [...anteriores, data].sort((a, b) =>
+            a.name.localeCompare(b.name)
+          )
+        );
+      }
+
+      setForm({
+        name: "",
+        phone: "",
+        email: "",
+        customer_type: "Pessoa física",
+        notes: "",
+      });
+
+      setClienteEditando(null);
+      setModal(false);
+    } catch (error) {
+      setErro(
+        "Não foi possível salvar o cliente: " +
+          (error instanceof Error ? error.message : "Erro desconhecido.")
+      );
+    } finally {
+      setSalvando(false);
     }
-
-    setClientes((anteriores) =>
-      [...anteriores, data].sort((a, b) =>
-        a.name.localeCompare(b.name)
-      )
-    );
-
-    setForm({
-      name: "",
-      phone: "",
-      email: "",
-      customer_type: "Pessoa física",
-      notes: "",
-    });
-
-    setModal(false);
   }
 
   async function excluirCliente(id: string) {
@@ -226,10 +284,7 @@ export default function Clientes() {
           </div>
 
           <button
-            onClick={() => {
-              setErro("");
-              setModal(true);
-            }}
+            onClick={abrirNovoCliente}
             className="flex items-center gap-2 rounded-xl bg-emerald-500 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-600"
           >
             <Plus size={18} />
@@ -302,13 +357,23 @@ export default function Clientes() {
                       <td className="p-3">{cliente.email || "—"}</td>
                       <td className="p-3">{cliente.customer_type}</td>
                       <td className="p-3">
-                        <button
-                          onClick={() => excluirCliente(cliente.id)}
-                          className="text-red-500 hover:text-red-700"
-                          title="Excluir cliente"
-                        >
-                          <Trash2 size={18} />
-                        </button>
+                        <div className="flex items-center gap-3">
+                          <button
+                            onClick={() => abrirEdicao(cliente)}
+                            className="text-blue-500 hover:text-blue-700"
+                            title="Editar cliente"
+                          >
+                            <Pencil size={18} />
+                          </button>
+
+                          <button
+                            onClick={() => excluirCliente(cliente.id)}
+                            className="text-red-500 hover:text-red-700"
+                            title="Excluir cliente"
+                          >
+                            <Trash2 size={18} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -328,10 +393,14 @@ export default function Clientes() {
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
             <div className="mb-6 flex items-center justify-between">
               <h3 className="text-xl font-bold text-slate-900">
-                Novo cliente
+                {clienteEditando ? "Editar cliente" : "Novo cliente"}
               </h3>
               <button
-                onClick={() => setModal(false)}
+                onClick={() => {
+                  setModal(false);
+                  setClienteEditando(null);
+                  setErro("");
+                }}
                 className="text-slate-400 hover:text-slate-700"
               >
                 <X />
@@ -395,7 +464,11 @@ export default function Clientes() {
                 disabled={salvando || !companyId}
                 className="w-full rounded-xl bg-emerald-500 p-3 font-semibold text-white hover:bg-emerald-600 disabled:opacity-60"
               >
-                {salvando ? "Salvando..." : "Salvar cliente"}
+                {salvando
+                  ? "Salvando..."
+                  : clienteEditando
+                    ? "Salvar alterações"
+                    : "Salvar cliente"}
               </button>
             </form>
           </div>
