@@ -1,6 +1,8 @@
 
 "use client";
 
+
+import LogoutButton from "@/components/LogoutButton";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
@@ -605,6 +607,8 @@ export default function OrcamentosPage() {
         <div className="mt-10 border-t border-white/10 pt-5 text-xs text-slate-500">
           AGENDIX © 2026
         </div>
+      
+        <LogoutButton />
       </aside>
 
       <section className="min-w-0 flex-1 p-5 md:p-9">
